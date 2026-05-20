@@ -1,6 +1,7 @@
-﻿namespace ESSApi.Dtos
+namespace ESSApi.Dtos
 {
-    public class OutofofficeDtos
+    public class CreateOutofofficeDto
     {
+        public DateTime OutofofficeDate { get; set; }
     }
 }

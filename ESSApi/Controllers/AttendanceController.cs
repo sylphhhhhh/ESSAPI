@@ -51,6 +51,25 @@ namespace ESSApi.Controllers
             return User.IsInRole("Admin");
         }
 
+        private async Task<bool> HasApprovedOutofofficeAsync(int userId, DateTime attendanceDate)
+        {
+            var fullName = await _db.Users
+                .Where(u => u.Id == userId && u.IsActive)
+                .Select(u => u.FullName)
+                .FirstOrDefaultAsync();
+
+            if (fullName == null)
+                return false;
+
+            var date = attendanceDate.Date;
+
+            return await _db.Outofoffices
+                .AnyAsync(o =>
+                    o.FullName == fullName &&
+                    o.OutofofficeDate.Date == date &&
+                    o.Status == 1);
+        }
+
         private static double HaversineRumusGeolocation(double lat1Degree, double lon1Degree, double lat2Degree, double lon2Degree)
         {
             const double EarthR = 6371000;
@@ -143,12 +162,17 @@ namespace ESSApi.Controllers
             if (existing != null)
                 return BadRequest("Sudah melakukan checkin hari ini.");
 
-            var distance = HaversineRumusGeolocation(
-                office.Latitude, office.Longitude,
-                dto.Latitude, dto.Longitude);
+            var hasApprovedOutofoffice = await HasApprovedOutofofficeAsync(currentUserId, today);
 
-            if (distance > office.RadiusMeter)
-                return BadRequest("Tidak di dalam radius kantor");
+            if (!hasApprovedOutofoffice)
+            {
+                var distance = HaversineRumusGeolocation(
+                    office.Latitude, office.Longitude,
+                    dto.Latitude, dto.Longitude);
+
+                if (distance > office.RadiusMeter)
+                    return BadRequest("Tidak di dalam radius kantor");
+            }
 
             if (dto.Photo == null || dto.Photo.Length == 0)
                 return BadRequest("Foto wajib diupload");
@@ -207,12 +231,17 @@ namespace ESSApi.Controllers
             if (office == null)
                 return BadRequest("Office tidak ditemukan.");
 
-            var distance = HaversineRumusGeolocation(
-                office.Latitude, office.Longitude,
-                dto.Latitude, dto.Longitude);
+            var hasApprovedOutofoffice = await HasApprovedOutofofficeAsync(attendance.UserId, attendance.DateCreated);
 
-            if (distance > office.RadiusMeter)
-                return BadRequest("Tidak di dalam radius kantor");
+            if (!hasApprovedOutofoffice)
+            {
+                var distance = HaversineRumusGeolocation(
+                    office.Latitude, office.Longitude,
+                    dto.Latitude, dto.Longitude);
+
+                if (distance > office.RadiusMeter)
+                    return BadRequest("Tidak di dalam radius kantor");
+            }
 
             attendance.BreakOutTime = GetNowWib();
             attendance.BreakOutLatitude = dto.Latitude;
@@ -253,12 +282,17 @@ namespace ESSApi.Controllers
             if (office == null)
                 return BadRequest("Office tidak ditemukan.");
 
-            var distance = HaversineRumusGeolocation(
-                office.Latitude, office.Longitude,
-                dto.Latitude, dto.Longitude);
+            var hasApprovedOutofoffice = await HasApprovedOutofofficeAsync(attendance.UserId, attendance.DateCreated);
 
-            if (distance > office.RadiusMeter)
-                return BadRequest("Tidak di dalam radius kantor");
+            if (!hasApprovedOutofoffice)
+            {
+                var distance = HaversineRumusGeolocation(
+                    office.Latitude, office.Longitude,
+                    dto.Latitude, dto.Longitude);
+
+                if (distance > office.RadiusMeter)
+                    return BadRequest("Tidak di dalam radius kantor");
+            }
 
             attendance.BreakInTime = GetNowWib();
             attendance.BreakInLatitude = dto.Latitude;
@@ -290,12 +324,17 @@ namespace ESSApi.Controllers
             if (office == null)
                 return BadRequest("Office tidak ditemukan.");
 
-            var distance = HaversineRumusGeolocation(
-                office.Latitude, office.Longitude,
-                dto.Latitude, dto.Longitude);
+            var hasApprovedOutofoffice = await HasApprovedOutofofficeAsync(attendance.UserId, attendance.DateCreated);
 
-            if (distance > office.RadiusMeter)
-                return BadRequest("Tidak di dalam radius kantor");
+            if (!hasApprovedOutofoffice)
+            {
+                var distance = HaversineRumusGeolocation(
+                    office.Latitude, office.Longitude,
+                    dto.Latitude, dto.Longitude);
+
+                if (distance > office.RadiusMeter)
+                    return BadRequest("Tidak di dalam radius kantor");
+            }
 
             attendance.CheckOutTime = GetNowWib();
             attendance.CheckOutLatitude = dto.Latitude;
