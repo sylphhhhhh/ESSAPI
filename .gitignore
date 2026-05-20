@@ -1,0 +1,12 @@
+.vs/
+bin/
+obj/
+*.user
+*.suo
+
+**/bin/
+**/obj/
+
+# Local secrets/config
+ESSApi/appsettings.json
+ESSApi/appsettings.Development.json
