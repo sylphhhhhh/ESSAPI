@@ -16,6 +16,7 @@ namespace ESSApi.Data
         public DbSet<Outofoffice> Outofoffices => Set<Outofoffice>();
         public DbSet<Leave> Leaves => Set<Leave>();
         public DbSet<Hierarchy> Hierarchies => Set<Hierarchy>();
+        public DbSet<Overtime> Overtimes => Set<Overtime>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {

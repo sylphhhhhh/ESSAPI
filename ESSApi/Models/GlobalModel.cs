@@ -1,4 +1,6 @@
-﻿using System.Text.Json.Serialization;
+﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
+using System.Text.Json.Serialization;
 
 namespace ESSApi.Models
 {
@@ -92,5 +94,20 @@ namespace ESSApi.Models
         public string? Fullname { get; set; }
         public string? Supervisor { get; set; }
         public string? DateCreated { get; set; }
+    }
+
+    public class Overtime
+    {
+        [Key]
+        public int Id { get; set; }
+        public string Fullname { get; set; } = null!;
+        public DateTime Date { get; set; }
+        public TimeSpan StartTime { get; set; }
+        public TimeSpan EndTime { get; set; }
+        public string? Task { get; set; }
+        public int Status { get; set; }
+        public string? Approver { get; set; }
+        public DateTime? DateCreated { get; set; }
+        public DateTime? ApprovalDate { get; set; }
     }
 }
