@@ -7,4 +7,9 @@ namespace ESSApi.Dtos
         public string Email { get; set; } = null!;
         public string Password { get; set; } = null!;
     }
+
+    public class RefreshTokenDto
+    {
+        public string RefreshToken { get; set; } = null!;
+    }
 }

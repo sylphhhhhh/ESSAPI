@@ -1,4 +1,6 @@
-﻿using System.Text.Json.Serialization;
+﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
+using System.Text.Json.Serialization;
 
 namespace ESSApi.Models
 {
@@ -16,7 +18,22 @@ namespace ESSApi.Models
 
         [JsonIgnore]
         public Office? Office { get; set; }
+        [JsonIgnore]
+        public ICollection<RefreshToken>? RefreshTokens { get; set; }
         public DateTime DateCreated { get; set; }
+    }
+
+    public class RefreshToken
+    {
+        public int Id { get; set; }
+        public int UserId { get; set; }
+        public string Token { get; set; } = null!;
+        public DateTime ExpiresAt { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public DateTime? RevokedAt { get; set; }
+
+        [JsonIgnore]
+        public User? User { get; set; }
     }
 
     public class Office
@@ -92,5 +109,20 @@ namespace ESSApi.Models
         public string? Fullname { get; set; }
         public string? Supervisor { get; set; }
         public string? DateCreated { get; set; }
+    }
+
+    public class Overtime
+    {
+        [Key]
+        public int Id { get; set; }
+        public string Fullname { get; set; } = null!;
+        public DateTime Date { get; set; }
+        public TimeSpan StartTime { get; set; }
+        public TimeSpan EndTime { get; set; }
+        public string? Task { get; set; }
+        public int Status { get; set; }
+        public string? Approver { get; set; }
+        public DateTime? DateCreated { get; set; }
+        public DateTime? ApprovalDate { get; set; }
     }
 }

@@ -1,6 +1,7 @@
-﻿namespace ESSApi.Dtos
+namespace ESSApi.Dtos
 {
-    public class LeaveDtos
+    public class CreateLeaveDto
     {
+        public DateTime LeaveDate { get; set; }
     }
 }

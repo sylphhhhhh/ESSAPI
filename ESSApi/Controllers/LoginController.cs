@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using System.IdentityModel.Tokens.Jwt;
+using System.Security.Cryptography;
 using System.Security.Claims;
 using System.Text;
 using Microsoft.AspNetCore.Identity;
@@ -60,6 +61,23 @@ namespace ESSApi.Controllers
             return new JwtSecurityTokenHandler().WriteToken(token);
         }
 
+        private static string GenerateRefreshTokenValue()
+        {
+            var randomBytes = RandomNumberGenerator.GetBytes(64);
+            return Convert.ToBase64String(randomBytes);
+        }
+
+        private RefreshToken CreateRefreshToken(User user)
+        {
+            return new RefreshToken
+            {
+                UserId = user.Id,
+                Token = GenerateRefreshTokenValue(),
+                CreatedAt = DateTime.UtcNow,
+                ExpiresAt = DateTime.UtcNow.AddDays(7)
+            };
+        }
+
         [Authorize]
         [HttpGet("me")]
         public IActionResult GetMe()
@@ -91,12 +109,52 @@ namespace ESSApi.Controllers
                 return Unauthorized("Invalid credentials");
 
             var token = GenerateJwtToken(user);
+            var refreshToken = CreateRefreshToken(user);
+
+            _db.RefreshTokens.Add(refreshToken);
+            await _db.SaveChangesAsync();
 
             return Ok(new
             {
                 accessToken = token,
+                refreshToken = refreshToken.Token,
+                refreshTokenExpiresAt = refreshToken.ExpiresAt,
                 userId = user.Id,
                 role = user.Role
+            });
+        }
+
+        [HttpPost("refresh")]
+        public async Task<IActionResult> Refresh(RefreshTokenDto model)
+        {
+            var savedToken = await _db.RefreshTokens
+                .Include(t => t.User)
+                .FirstOrDefaultAsync(t => t.Token == model.RefreshToken);
+
+            if (savedToken == null ||
+                savedToken.User == null ||
+                !savedToken.User.IsActive ||
+                savedToken.RevokedAt != null ||
+                savedToken.ExpiresAt <= DateTime.UtcNow)
+            {
+                return Unauthorized("Refresh token tidak valid atau sudah expired.");
+            }
+
+            savedToken.RevokedAt = DateTime.UtcNow;
+
+            var newAccessToken = GenerateJwtToken(savedToken.User);
+            var newRefreshToken = CreateRefreshToken(savedToken.User);
+
+            _db.RefreshTokens.Add(newRefreshToken);
+            await _db.SaveChangesAsync();
+
+            return Ok(new
+            {
+                accessToken = newAccessToken,
+                refreshToken = newRefreshToken.Token,
+                refreshTokenExpiresAt = newRefreshToken.ExpiresAt,
+                userId = savedToken.User.Id,
+                role = savedToken.User.Role
             });
         }
     }
