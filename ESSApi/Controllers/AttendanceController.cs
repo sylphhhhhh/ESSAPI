@@ -136,6 +136,31 @@ namespace ESSApi.Controllers
             return Ok(att);
         }
 
+        [HttpGet("office")]
+        public async Task<ActionResult> GetMyOffice()
+        {
+            var currentUserId = GetCurrentUserId();
+
+            var user = await _db.Users
+                .Include(u => u.Office)
+                .FirstOrDefaultAsync(u => u.Id == currentUserId);
+
+            if (user == null || !user.IsActive)
+                return Unauthorized("User tidak valid / tidak aktif.");
+
+            if (user.Office == null)
+                return NotFound("Office tidak ditemukan.");
+
+            return Ok(new
+            {
+                user.Office.Id,
+                user.Office.OfficeName,
+                user.Office.Latitude,
+                user.Office.Longitude,
+                user.Office.RadiusMeter
+            });
+        }
+
         [HttpPost("checkin")]
         [Consumes("multipart/form-data")]
         public async Task<ActionResult> CheckIn([FromForm] AttendanceCheckInDto dto)
@@ -174,13 +199,19 @@ namespace ESSApi.Controllers
                     return BadRequest("Tidak di dalam radius kantor");
             }
 
-            if (dto.Photo == null || dto.Photo.Length == 0)
-                return BadRequest("Foto wajib diupload");
+            var photoUrl = default(string);
+            var photoPublicId = default(string);
 
-            var upload = await _cloudinaryService.UploadImageAsync(
-                dto.Photo,
-                $"attendance/{currentUserId}/{today:yyyyMMdd}"
-            );
+            if (dto.Photo != null && dto.Photo.Length > 0)
+            {
+                var upload = await _cloudinaryService.UploadImageAsync(
+                    dto.Photo,
+                    $"attendance/{currentUserId}/{today:yyyyMMdd}"
+                );
+
+                photoUrl = upload.SecureUrl.ToString();
+                photoPublicId = upload.PublicId;
+            }
 
             var attendance = new Attendance
             {
@@ -191,8 +222,8 @@ namespace ESSApi.Controllers
                 CheckInLatitude = dto.Latitude,
                 CheckInLongitude = dto.Longitude,
                 Status = "Present",
-                PhotoUrl = upload.SecureUrl.ToString(),
-                PhotoPublicId = upload.PublicId
+                PhotoUrl = photoUrl,
+                PhotoPublicId = photoPublicId
             };
 
             _db.Attendances.Add(attendance);

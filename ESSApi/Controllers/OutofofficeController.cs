@@ -178,6 +178,9 @@ namespace ESSApi.Controllers
             if (outofoffice.Status == 2)
                 return BadRequest("Request out of office sudah di-delete.");
 
+            if (outofoffice.Status == 0)
+                return BadRequest("Request out of office yang masih pending tidak bisa di-delete.");
+
             outofoffice.Status = 2;
 
             await _db.SaveChangesAsync();

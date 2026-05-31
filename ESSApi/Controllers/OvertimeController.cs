@@ -203,6 +203,9 @@ namespace ESSApi.Controllers
             if (overtime.Status == 2)
                 return BadRequest("Request overtime sudah di-delete.");
 
+            if (overtime.Status == 0)
+                return BadRequest("Request overtime yang masih pending tidak bisa di-delete.");
+
             overtime.Status = 2;
 
             await _db.SaveChangesAsync();

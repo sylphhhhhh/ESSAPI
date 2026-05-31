@@ -17,6 +17,7 @@ namespace ESSApi.Data
         public DbSet<Leave> Leaves => Set<Leave>();
         public DbSet<Hierarchy> Hierarchies => Set<Hierarchy>();
         public DbSet<Overtime> Overtimes => Set<Overtime>();
+        public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -43,6 +44,19 @@ namespace ESSApi.Data
                  .WithMany(o => o.Users)
                  .HasForeignKey(u => u.OfficeId)
                  .OnDelete(DeleteBehavior.Restrict);
+
+                e.HasMany(u => u.RefreshTokens)
+                 .WithOne(t => t.User)
+                 .HasForeignKey(t => t.UserId)
+                 .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // ===== Refresh Token =====
+            modelBuilder.Entity<RefreshToken>(e =>
+            {
+                e.HasKey(t => t.Id);
+                e.Property(t => t.Token).HasMaxLength(200).IsRequired();
+                e.HasIndex(t => t.Token).IsUnique();
             });
 
             // ===== Attendance =====

@@ -178,6 +178,9 @@ namespace ESSApi.Controllers
             if (leave.Status == 2)
                 return BadRequest("Request leave sudah di-delete.");
 
+            if (leave.Status == 0)
+                return BadRequest("Request leave yang masih pending tidak bisa di-delete.");
+
             leave.Status = 2;
 
             await _db.SaveChangesAsync();
