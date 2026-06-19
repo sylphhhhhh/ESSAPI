@@ -74,7 +74,7 @@ namespace ESSApi.Controllers
                 UserId = user.Id,
                 Token = GenerateRefreshTokenValue(),
                 CreatedAt = DateTime.UtcNow,
-                ExpiresAt = DateTime.UtcNow.AddDays(7)
+                ExpiresAt = DateTime.UtcNow.AddDays(30)
             };
         }
 

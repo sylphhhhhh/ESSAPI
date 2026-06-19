@@ -3,9 +3,14 @@ using ESSApi.Data;
 using ESSApi.Models;
 using ESSApi.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
+using System.Globalization;
 using System.Text;
+
+CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+CultureInfo.DefaultThreadCurrentUICulture = CultureInfo.InvariantCulture;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -16,9 +21,22 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowFlutterApp", policy =>
     {
-        policy.AllowAnyOrigin()
-            .AllowAnyHeader()
-            .AllowAnyMethod();
+        var allowedOrigins = builder.Configuration
+            .GetSection("Cors:AllowedOrigins")
+            .Get<string[]>() ?? [];
+
+        if (allowedOrigins.Length > 0)
+        {
+            policy.WithOrigins(allowedOrigins)
+                .AllowAnyHeader()
+                .AllowAnyMethod();
+        }
+        else if (builder.Environment.IsDevelopment())
+        {
+            policy.AllowAnyOrigin()
+                .AllowAnyHeader()
+                .AllowAnyMethod();
+        }
     });
 });
 // Learn more about configuring Swagger/OpenAPI at https://aka.ms/aspnetcore/swashbuckle
@@ -54,19 +72,34 @@ builder.Services.AddSwaggerGen(c =>
     });
 });
 builder.Services.AddScoped<CloudinaryService>();
+builder.Services.AddHealthChecks();
 
+var connectionString = builder.Configuration.GetConnectionString("DefaultConnection");
+if (string.IsNullOrWhiteSpace(connectionString))
+    throw new InvalidOperationException("ConnectionStrings:DefaultConnection belum dikonfigurasi.");
 
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
-    options.UseSqlServer(
-        builder.Configuration.GetConnectionString("DefaultConnection")));
+    options.UseSqlServer(connectionString, sqlOptions =>
+        sqlOptions.EnableRetryOnFailure()));
 
 builder.Services.AddSingleton(sp =>
 {
     var config = sp.GetRequiredService<IConfiguration>();
+    var cloudName = config["Cloudinary:CloudName"];
+    var apiKey = config["Cloudinary:ApiKey"];
+    var apiSecret = config["Cloudinary:ApiSecret"];
+
+    if (string.IsNullOrWhiteSpace(cloudName) ||
+        string.IsNullOrWhiteSpace(apiKey) ||
+        string.IsNullOrWhiteSpace(apiSecret))
+    {
+        throw new InvalidOperationException("Cloudinary config belum lengkap.");
+    }
+
     var acc = new Account(
-        config["Cloudinary:CloudName"],
-        config["Cloudinary:ApiKey"],
-        config["Cloudinary:ApiSecret"]
+        cloudName,
+        apiKey,
+        apiSecret
     );
 
     return new Cloudinary(acc);
@@ -74,6 +107,13 @@ builder.Services.AddSingleton(sp =>
 
 var jwtKey = builder.Configuration["Jwt:Key"]
     ?? throw new InvalidOperationException("Jwt:Key belum dikonfigurasi.");
+if (jwtKey.Length < 32)
+    throw new InvalidOperationException("Jwt:Key minimal 32 karakter.");
+
+var jwtIssuer = builder.Configuration["Jwt:Issuer"]
+    ?? throw new InvalidOperationException("Jwt:Issuer belum dikonfigurasi.");
+var jwtAudience = builder.Configuration["Jwt:Audience"]
+    ?? throw new InvalidOperationException("Jwt:Audience belum dikonfigurasi.");
 var key = Encoding.UTF8.GetBytes(jwtKey);
 
 builder.Services.AddAuthentication(options =>
@@ -89,8 +129,8 @@ builder.Services.AddAuthentication(options =>
     {
         ValidateIssuer = true,
         ValidateAudience = true,
-        ValidIssuer = builder.Configuration["Jwt:Issuer"],
-        ValidAudience = builder.Configuration["Jwt:Audience"],
+        ValidIssuer = jwtIssuer,
+        ValidAudience = jwtAudience,
         ValidateLifetime = true,
         ValidateIssuerSigningKey = true,
         IssuerSigningKey = new SymmetricSecurityKey(key),
@@ -102,24 +142,23 @@ builder.Services.AddAuthorization();
 
 var app = builder.Build();
 
-// --- MULAI SEEDING DATA DI SINI ---
 using (var scope = app.Services.CreateScope())
 {
     var services = scope.ServiceProvider;
     var context = services.GetRequiredService<ApplicationDbContext>();
+    var shouldMigrate = app.Configuration.GetValue("Database:AutoMigrate", app.Environment.IsDevelopment());
+    var shouldSeed = app.Configuration.GetValue("Seed:Enabled", app.Environment.IsDevelopment());
 
-    // Pastikan database sudah dibuat
-    context.Database.EnsureCreated();
+    if (shouldMigrate)
+        context.Database.Migrate();
 
-    // 1. Cek/Tambah data Office dulu (karena User butuh OfficeId)
-    if (!context.Offices.Any())
+    if (shouldSeed && !context.Offices.Any())
     {
         context.Offices.Add(new Office { OfficeName = "Kantor Pusat", Latitude = -6.22664094509811, Longitude = 106.607066210806, RadiusMeter  = 2000 });
         context.SaveChanges();
     }
 
-    // 2. Cek/Tambah User
-    if (!context.Users.Any(u => u.Email == "admin@test.com"))
+    if (shouldSeed && !context.Users.Any(u => u.Email == "admin@test.com"))
     {
         var officeId = context.Offices.First().Id;
         var hasher = new Microsoft.AspNetCore.Identity.PasswordHasher<User>();
@@ -142,13 +181,25 @@ using (var scope = app.Services.CreateScope())
     }
 }
 
-if (app.Environment.IsDevelopment())
+var swaggerEnabled = app.Environment.IsDevelopment()
+    || app.Configuration.GetValue("Swagger:Enabled", false);
+
+if (swaggerEnabled)
 {
     app.UseSwagger();
     app.UseSwaggerUI();
 }
 
-app.UseHttpsRedirection();
+app.UseForwardedHeaders(new ForwardedHeadersOptions
+{
+    ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+});
+
+if (!app.Environment.IsDevelopment())
+    app.UseHsts();
+
+if (app.Configuration.GetValue("Https:Redirect", !app.Environment.IsDevelopment()))
+    app.UseHttpsRedirection();
 
 app.UseCors("AllowFlutterApp");
 
@@ -156,6 +207,7 @@ app.UseAuthentication();
 
 app.UseAuthorization();
 
+app.MapHealthChecks("/health");
 app.MapControllers();
 
 app.Run();

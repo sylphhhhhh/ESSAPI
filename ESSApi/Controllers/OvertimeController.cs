@@ -43,6 +43,68 @@ namespace ESSApi.Controllers
             return User.IsInRole("Admin");
         }
 
+        private async Task<string?> BuildApproverListAsync(string employeeName)
+        {
+            var approvers = await _db.Hierarchies
+                .Where(h => h.Fullname == employeeName && h.Supervisor != null)
+                .Select(h => h.Supervisor!)
+                .Distinct()
+                .ToListAsync();
+
+            return approvers.Count == 0 ? null : string.Join(", ", approvers);
+        }
+
+        private static bool IsApproverInList(string? approverList, string approverName)
+        {
+            if (string.IsNullOrWhiteSpace(approverList))
+                return false;
+
+            return approverList
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Any(name => string.Equals(name, approverName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private async Task AddNotificationAsync(
+            int userId,
+            string type,
+            string title,
+            string message,
+            string referenceType,
+            int referenceId)
+        {
+            _db.Notifications.Add(new Notification
+            {
+                UserId = userId,
+                Type = type,
+                Title = title,
+                Message = message,
+                ReferenceType = referenceType,
+                ReferenceId = referenceId,
+                CreatedAt = GetNowWib()
+            });
+
+            await Task.CompletedTask;
+        }
+
+        private async Task AddApprovalNotificationsAsync(string? approverList, string title, string message, string referenceType, int referenceId)
+        {
+            if (string.IsNullOrWhiteSpace(approverList))
+                return;
+
+            var names = approverList
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToList();
+
+            var approvers = await _db.Users
+                .Where(u => u.IsActive && names.Contains(u.FullName))
+                .ToListAsync();
+
+            foreach (var approver in approvers)
+            {
+                await AddNotificationAsync(approver.Id, "approval", title, message, referenceType, referenceId);
+            }
+        }
+
         [HttpGet]
         public async Task<ActionResult<IEnumerable<Overtime>>> GetAll(int? month, int? year)
         {
@@ -91,6 +153,36 @@ namespace ESSApi.Controllers
             return Ok(list);
         }
 
+        [HttpGet("pending-approval")]
+        public async Task<ActionResult<IEnumerable<Overtime>>> GetPendingApproval(int? month, int? year)
+        {
+            var currentUserId = GetCurrentUserId();
+            var approver = await _db.Users.FindAsync(currentUserId);
+
+            if (approver == null || !approver.IsActive)
+                return Unauthorized("Approver tidak valid / tidak aktif.");
+
+            var query = _db.Overtimes
+                .Where(o => o.Status == 0 && o.Approver != null);
+
+            if (month.HasValue)
+                query = query.Where(o => o.Date.Month == month.Value);
+
+            if (year.HasValue)
+                query = query.Where(o => o.Date.Year == year.Value);
+
+            var list = await query
+                .OrderByDescending(o => o.Date)
+                .ThenByDescending(o => o.StartTime)
+                .ToListAsync();
+
+            list = list
+                .Where(o => IsApproverInList(o.Approver, approver.FullName))
+                .ToList();
+
+            return Ok(list);
+        }
+
         [HttpGet("{id}")]
         public async Task<ActionResult<Overtime>> GetById(int id)
         {
@@ -105,7 +197,9 @@ namespace ESSApi.Controllers
             if (overtime == null)
                 return NotFound("Request overtime tidak ditemukan.");
 
-            if (overtime.Fullname != user.FullName && !IsAdmin())
+            if (overtime.Fullname != user.FullName &&
+                !IsAdmin() &&
+                !IsApproverInList(overtime.Approver, user.FullName))
                 return Forbid();
 
             return Ok(overtime);
@@ -147,16 +241,31 @@ namespace ESSApi.Controllers
                 Task = dto.Task.Trim(),
                 Fullname = user.FullName,
                 Status = 0,
+                Approver = await BuildApproverListAsync(user.FullName),
                 DateCreated = GetNowWib()
             };
 
             _db.Overtimes.Add(overtime);
             await _db.SaveChangesAsync();
 
+            await AddNotificationAsync(
+                user.Id,
+                "overtime",
+                "Pengajuan Overtime Dikirim",
+                $"Pengajuan overtime kamu pada {overtime.Date:dd MMM yyyy} sedang menunggu persetujuan.",
+                "Overtime",
+                overtime.Id);
+            await AddApprovalNotificationsAsync(
+                overtime.Approver,
+                "Approval Overtime Baru",
+                $"{user.FullName} mengajukan overtime pada {overtime.Date:dd MMM yyyy}.",
+                "Overtime",
+                overtime.Id);
+            await _db.SaveChangesAsync();
+
             return CreatedAtAction(nameof(GetById), new { id = overtime.Id }, overtime);
         }
 
-        [Authorize(Roles = "Admin")]
         [HttpPut("{id}/approve")]
         public async Task<ActionResult<Overtime>> Approve(int id)
         {
@@ -174,9 +283,27 @@ namespace ESSApi.Controllers
             if (overtime.Status == 2)
                 return BadRequest("Request overtime sudah di-delete.");
 
+            if (overtime.Status != 0)
+                return BadRequest("Request overtime sudah diproses.");
+
+            if (!IsApproverInList(overtime.Approver, approver.FullName))
+                return Forbid();
+
             overtime.Status = 1;
-            overtime.Approver = approver.FullName;
+            overtime.ApprovedBy = approver.FullName;
             overtime.ApprovalDate = GetNowWib();
+
+            var requester = await _db.Users.FirstOrDefaultAsync(u => u.FullName == overtime.Fullname && u.IsActive);
+            if (requester != null)
+            {
+                await AddNotificationAsync(
+                    requester.Id,
+                    "overtime",
+                    "Overtime Disetujui",
+                    $"Pengajuan overtime kamu pada {overtime.Date:dd MMM yyyy} disetujui oleh {approver.FullName}.",
+                    "Overtime",
+                    overtime.Id);
+            }
 
             await _db.SaveChangesAsync();
 

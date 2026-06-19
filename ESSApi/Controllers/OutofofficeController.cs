@@ -47,6 +47,68 @@ namespace ESSApi.Controllers
             return User.IsInRole("Admin");
         }
 
+        private async Task<string?> BuildApproverListAsync(string employeeName)
+        {
+            var approvers = await _db.Hierarchies
+                .Where(h => h.Fullname == employeeName && h.Supervisor != null)
+                .Select(h => h.Supervisor!)
+                .Distinct()
+                .ToListAsync();
+
+            return approvers.Count == 0 ? null : string.Join(", ", approvers);
+        }
+
+        private static bool IsApproverInList(string? approverList, string approverName)
+        {
+            if (string.IsNullOrWhiteSpace(approverList))
+                return false;
+
+            return approverList
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Any(name => string.Equals(name, approverName, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private async Task AddNotificationAsync(
+            int userId,
+            string type,
+            string title,
+            string message,
+            string referenceType,
+            int referenceId)
+        {
+            _db.Notifications.Add(new Notification
+            {
+                UserId = userId,
+                Type = type,
+                Title = title,
+                Message = message,
+                ReferenceType = referenceType,
+                ReferenceId = referenceId,
+                CreatedAt = GetNowWib()
+            });
+
+            await Task.CompletedTask;
+        }
+
+        private async Task AddApprovalNotificationsAsync(string? approverList, string title, string message, string referenceType, int referenceId)
+        {
+            if (string.IsNullOrWhiteSpace(approverList))
+                return;
+
+            var names = approverList
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToList();
+
+            var approvers = await _db.Users
+                .Where(u => u.IsActive && names.Contains(u.FullName))
+                .ToListAsync();
+
+            foreach (var approver in approvers)
+            {
+                await AddNotificationAsync(approver.Id, "approval", title, message, referenceType, referenceId);
+            }
+        }
+
         [HttpGet]
         public async Task<ActionResult<IEnumerable<Outofoffice>>> GetAll()
         {
@@ -77,6 +139,29 @@ namespace ESSApi.Controllers
             return Ok(list);
         }
 
+        [HttpGet("pending-approval")]
+        public async Task<ActionResult<IEnumerable<Outofoffice>>> GetPendingApproval()
+        {
+            var currentUserId = GetCurrentUserId();
+            var approver = await _db.Users.FindAsync(currentUserId);
+
+            if (approver == null || !approver.IsActive)
+                return Unauthorized("Approver tidak valid / tidak aktif.");
+
+            var query = _db.Outofoffices
+                .Where(o => o.Status == 0 && o.Approver != null);
+
+            var list = await query
+                .OrderByDescending(o => o.DateCreated)
+                .ToListAsync();
+
+            list = list
+                .Where(o => IsApproverInList(o.Approver, approver.FullName))
+                .ToList();
+
+            return Ok(list);
+        }
+
         [HttpGet("{id}")]
         public async Task<ActionResult<Outofoffice>> GetById(int id)
         {
@@ -91,7 +176,9 @@ namespace ESSApi.Controllers
             if (outofoffice == null)
                 return NotFound();
 
-            if (outofoffice.FullName != user.FullName && !IsAdmin())
+            if (outofoffice.FullName != user.FullName &&
+                !IsAdmin() &&
+                !IsApproverInList(outofoffice.Approver, user.FullName))
                 return Forbid();
 
             return Ok(outofoffice);
@@ -122,16 +209,31 @@ namespace ESSApi.Controllers
                 OutofofficeDate = requestDate,
                 FullName = user.FullName,
                 Status = 0,
+                Approver = await BuildApproverListAsync(user.FullName),
                 DateCreated = GetNowWib()
             };
 
             _db.Outofoffices.Add(outofoffice);
             await _db.SaveChangesAsync();
 
+            await AddNotificationAsync(
+                user.Id,
+                "outoffice",
+                "Pengajuan Out of Office Dikirim",
+                $"Pengajuan out of office kamu untuk {outofoffice.OutofofficeDate:dd MMM yyyy} sedang menunggu persetujuan.",
+                "Outofoffice",
+                outofoffice.Id);
+            await AddApprovalNotificationsAsync(
+                outofoffice.Approver,
+                "Approval Out of Office Baru",
+                $"{user.FullName} mengajukan out of office untuk {outofoffice.OutofofficeDate:dd MMM yyyy}.",
+                "Outofoffice",
+                outofoffice.Id);
+            await _db.SaveChangesAsync();
+
             return CreatedAtAction(nameof(GetById), new { id = outofoffice.Id }, outofoffice);
         }
 
-        [Authorize(Roles = "Admin")]
         [HttpPut("{id}/approve")]
         public async Task<ActionResult<Outofoffice>> Approve(int id)
         {
@@ -149,9 +251,27 @@ namespace ESSApi.Controllers
             if (outofoffice.Status == 2)
                 return BadRequest("Request out of office sudah di-delete.");
 
+            if (outofoffice.Status != 0)
+                return BadRequest("Request out of office sudah diproses.");
+
+            if (!IsApproverInList(outofoffice.Approver, approver.FullName))
+                return Forbid();
+
             outofoffice.Status = 1;
-            outofoffice.Approver = approver.FullName;
+            outofoffice.ApprovedBy = approver.FullName;
             outofoffice.ApproverDate = GetNowWib();
+
+            var requester = await _db.Users.FirstOrDefaultAsync(u => u.FullName == outofoffice.FullName && u.IsActive);
+            if (requester != null)
+            {
+                await AddNotificationAsync(
+                    requester.Id,
+                    "outoffice",
+                    "Out of Office Disetujui",
+                    $"Pengajuan out of office kamu pada {outofoffice.OutofofficeDate:dd MMM yyyy} disetujui oleh {approver.FullName}.",
+                    "Outofoffice",
+                    outofoffice.Id);
+            }
 
             await _db.SaveChangesAsync();
 

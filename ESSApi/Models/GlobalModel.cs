@@ -13,6 +13,12 @@ namespace ESSApi.Models
         public string PasswordHash { get; set; } = null!;
         public string Role { get; set; } = "User";
         public bool IsActive { get; set; } = true;
+        public string? PhoneNumber { get; set; }
+        public string? Department { get; set; }
+        public string? Position { get; set; }
+        public DateTime? JoinDate { get; set; }
+        public string? ProfilePhotoUrl { get; set; }
+        public string? ProfilePhotoPublicId { get; set; }
 
         public int OfficeId { get; set; }
 
@@ -31,6 +37,25 @@ namespace ESSApi.Models
         public DateTime ExpiresAt { get; set; }
         public DateTime CreatedAt { get; set; }
         public DateTime? RevokedAt { get; set; }
+
+        [JsonIgnore]
+        public User? User { get; set; }
+    }
+
+    public class Notification
+    {
+        public int Id { get; set; }
+        public int UserId { get; set; }
+        public string Type { get; set; } = "pengumuman";
+        public string Title { get; set; } = null!;
+        public string Message { get; set; } = null!;
+        public bool IsRead { get; set; }
+        public bool IsArchived { get; set; }
+        public string? ReferenceType { get; set; }
+        public int? ReferenceId { get; set; }
+        public DateTime CreatedAt { get; set; }
+        public DateTime? ReadAt { get; set; }
+        public DateTime? ArchivedAt { get; set; }
 
         [JsonIgnore]
         public User? User { get; set; }
@@ -62,6 +87,7 @@ namespace ESSApi.Models
         public DateTime? BreakOutTime { get; set; }
         public DateTime? BreakInTime { get; set; }
         public DateTime? CheckOutTime { get; set; }
+        public int? WorkDurationMinutes { get; set; }
 
         public double? CheckInLatitude { get; set; }
         public double? CheckInLongitude { get; set; }
@@ -88,6 +114,7 @@ namespace ESSApi.Models
         public string? FullName { get; set; }
         public int Status { get; set; }
         public string? Approver { get; set; }
+        public string? ApprovedBy { get; set; }
         public DateTime? DateCreated { get; set; }
         public DateTime? ApproverDate { get; set; }
     }
@@ -99,6 +126,7 @@ namespace ESSApi.Models
         public string FullName { get; set; }
         public int Status { get; set; }
         public string? Approver { get; set; }
+        public string? ApprovedBy { get; set; }
         public DateTime? DateCreated { get; set; }
         public DateTime? ApprovalDate { get; set; }
     }
@@ -122,6 +150,7 @@ namespace ESSApi.Models
         public string? Task { get; set; }
         public int Status { get; set; }
         public string? Approver { get; set; }
+        public string? ApprovedBy { get; set; }
         public DateTime? DateCreated { get; set; }
         public DateTime? ApprovalDate { get; set; }
     }
