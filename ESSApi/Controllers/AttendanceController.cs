@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System.Globalization;
 using System.Security.Claims;
 
 namespace ESSApi.Controllers
@@ -91,6 +92,52 @@ namespace ESSApi.Controllers
             return c;
         }
 
+        private static string BuildOutOfRadiusMessage(
+            double distance,
+            Office office,
+            double latitude,
+            double longitude)
+        {
+            return $"Tidak di dalam radius kantor. Jarak: {Math.Round(distance)}m, Radius: {office.RadiusMeter}m. Office: {office.Latitude}, {office.Longitude}. Device: {latitude}, {longitude}.";
+        }
+
+        private static bool IsValidCoordinate(double latitude, double longitude)
+        {
+            return latitude is >= -90 and <= 90 && longitude is >= -180 and <= 180;
+        }
+
+        private static int CalculateWorkDurationMinutes(Attendance attendance, DateTime checkOutTime)
+        {
+            if (attendance.CheckInTime == null)
+                return 0;
+
+            var workDuration = checkOutTime - attendance.CheckInTime.Value;
+
+            if (attendance.BreakOutTime != null)
+            {
+                var breakEnd = attendance.BreakInTime ?? checkOutTime;
+
+                if (breakEnd > attendance.BreakOutTime.Value)
+                    workDuration -= breakEnd - attendance.BreakOutTime.Value;
+            }
+
+            return Math.Max(0, (int)Math.Round(workDuration.TotalMinutes));
+        }
+
+        private bool TryReadInvariantFormDouble(string key, out double value)
+        {
+            value = default;
+
+            if (!Request.HasFormContentType || !Request.Form.TryGetValue(key, out var rawValue))
+                return false;
+
+            return double.TryParse(
+                rawValue.ToString(),
+                NumberStyles.Float,
+                CultureInfo.InvariantCulture,
+                out value);
+        }
+
         [HttpGet("user/{userId}")]
         public async Task<ActionResult<IEnumerable<Attendance>>> GetByUser (int userId, int? month, int? year)
         {
@@ -167,6 +214,16 @@ namespace ESSApi.Controllers
         {
             var currentUserId = GetCurrentUserId();
 
+            var latitude = dto.Latitude;
+            var longitude = dto.Longitude;
+
+            if (!TryReadInvariantFormDouble("latitude", out latitude) ||
+                !TryReadInvariantFormDouble("longitude", out longitude) ||
+                !IsValidCoordinate(latitude, longitude))
+            {
+                return BadRequest("Lokasi perangkat tidak valid. Silakan aktifkan GPS lalu coba lagi.");
+            }
+
             var user = await _db.Users
                 .Include(u => u.Office)
                 .FirstOrDefaultAsync(u => u.Id == currentUserId);
@@ -180,9 +237,13 @@ namespace ESSApi.Controllers
                 return BadRequest("Perusahaan tidak ditemukan.");
 
             var today = GetNowWib().Date;
+            var tomorrow = today.AddDays(1);
 
             var existing = await _db.Attendances
-                .FirstOrDefaultAsync(a => a.UserId == currentUserId && a.DateCreated >= today);
+                .FirstOrDefaultAsync(a =>
+                    a.UserId == currentUserId &&
+                    a.DateCreated >= today &&
+                    a.DateCreated < tomorrow);
 
             if (existing != null)
                 return BadRequest("Sudah melakukan checkin hari ini.");
@@ -193,25 +254,25 @@ namespace ESSApi.Controllers
             {
                 var distance = HaversineRumusGeolocation(
                     office.Latitude, office.Longitude,
-                    dto.Latitude, dto.Longitude);
+                    latitude, longitude);
 
                 if (distance > office.RadiusMeter)
-                    return BadRequest("Tidak di dalam radius kantor");
+                    return BadRequest(BuildOutOfRadiusMessage(distance, office, latitude, longitude));
             }
 
             var photoUrl = default(string);
             var photoPublicId = default(string);
 
-            if (dto.Photo != null && dto.Photo.Length > 0)
-            {
-                var upload = await _cloudinaryService.UploadImageAsync(
-                    dto.Photo,
-                    $"attendance/{currentUserId}/{today:yyyyMMdd}"
-                );
+            if (dto.Photo == null || dto.Photo.Length == 0)
+                return BadRequest("Foto check in wajib diambil dari kamera.");
 
-                photoUrl = upload.SecureUrl.ToString();
-                photoPublicId = upload.PublicId;
-            }
+            var upload = await _cloudinaryService.UploadImageAsync(
+                dto.Photo,
+                $"attendance/{currentUserId}/{today:yyyyMMdd}"
+            );
+
+            photoUrl = upload.SecureUrl.ToString();
+            photoPublicId = upload.PublicId;
 
             var attendance = new Attendance
             {
@@ -219,8 +280,8 @@ namespace ESSApi.Controllers
                 OfficeId = user.OfficeId,
                 DateCreated = today,
                 CheckInTime = GetNowWib(),
-                CheckInLatitude = dto.Latitude,
-                CheckInLongitude = dto.Longitude,
+                CheckInLatitude = latitude,
+                CheckInLongitude = longitude,
                 Status = "Present",
                 PhotoUrl = photoUrl,
                 PhotoPublicId = photoPublicId
@@ -236,6 +297,9 @@ namespace ESSApi.Controllers
         public async Task<ActionResult> BreakOut(int id, [FromBody] AttendanceBreakDto dto)
         {
             var currentUserId = GetCurrentUserId();
+
+            if (!IsValidCoordinate(dto.Latitude, dto.Longitude))
+                return BadRequest("Lokasi perangkat tidak valid. Silakan aktifkan GPS lalu coba lagi.");
 
             var attendance = await _db.Attendances.FindAsync(id);
 
@@ -271,7 +335,7 @@ namespace ESSApi.Controllers
                     dto.Latitude, dto.Longitude);
 
                 if (distance > office.RadiusMeter)
-                    return BadRequest("Tidak di dalam radius kantor");
+                    return BadRequest(BuildOutOfRadiusMessage(distance, office, dto.Latitude, dto.Longitude));
             }
 
             attendance.BreakOutTime = GetNowWib();
@@ -287,6 +351,9 @@ namespace ESSApi.Controllers
         public async Task<ActionResult> BreakIn(int id, [FromBody] AttendanceBreakDto dto)
         {
             var currentUserId = GetCurrentUserId();
+
+            if (!IsValidCoordinate(dto.Latitude, dto.Longitude))
+                return BadRequest("Lokasi perangkat tidak valid. Silakan aktifkan GPS lalu coba lagi.");
 
             var attendance = await _db.Attendances.FindAsync(id);
 
@@ -322,7 +389,7 @@ namespace ESSApi.Controllers
                     dto.Latitude, dto.Longitude);
 
                 if (distance > office.RadiusMeter)
-                    return BadRequest("Tidak di dalam radius kantor");
+                    return BadRequest(BuildOutOfRadiusMessage(distance, office, dto.Latitude, dto.Longitude));
             }
 
             attendance.BreakInTime = GetNowWib();
@@ -338,6 +405,9 @@ namespace ESSApi.Controllers
         public async Task<ActionResult> CheckOut(int id, [FromBody] AttendanceCheckOutDto dto)
         {
             var currentUserId = GetCurrentUserId();
+
+            if (!IsValidCoordinate(dto.Latitude, dto.Longitude))
+                return BadRequest("Lokasi perangkat tidak valid. Silakan aktifkan GPS lalu coba lagi.");
 
             var attendance = await _db.Attendances.FindAsync(id);
 
@@ -364,12 +434,14 @@ namespace ESSApi.Controllers
                     dto.Latitude, dto.Longitude);
 
                 if (distance > office.RadiusMeter)
-                    return BadRequest("Tidak di dalam radius kantor");
+                    return BadRequest(BuildOutOfRadiusMessage(distance, office, dto.Latitude, dto.Longitude));
             }
 
-            attendance.CheckOutTime = GetNowWib();
+            var checkOutTime = GetNowWib();
+            attendance.CheckOutTime = checkOutTime;
             attendance.CheckOutLatitude = dto.Latitude;
             attendance.CheckOutLongitude = dto.Longitude;
+            attendance.WorkDurationMinutes = CalculateWorkDurationMinutes(attendance, checkOutTime);
 
             await _db.SaveChangesAsync();
 

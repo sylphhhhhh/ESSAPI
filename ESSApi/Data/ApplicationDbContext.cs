@@ -18,6 +18,7 @@ namespace ESSApi.Data
         public DbSet<Hierarchy> Hierarchies => Set<Hierarchy>();
         public DbSet<Overtime> Overtimes => Set<Overtime>();
         public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+        public DbSet<Notification> Notifications => Set<Notification>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -37,6 +38,11 @@ namespace ESSApi.Data
                 e.Property(u => u.EmployeeCode).HasMaxLength(50).IsRequired();
                 e.Property(u => u.FullName).HasMaxLength(200).IsRequired();
                 e.Property(u => u.Email).HasMaxLength(200).IsRequired();
+                e.Property(u => u.PhoneNumber).HasMaxLength(30);
+                e.Property(u => u.Department).HasMaxLength(100);
+                e.Property(u => u.Position).HasMaxLength(100);
+                e.Property(u => u.ProfilePhotoUrl).HasMaxLength(500);
+                e.Property(u => u.ProfilePhotoPublicId).HasMaxLength(300);
 
                 // relasi User -> Office
                 // ❗ Jangan cascade, supaya tidak bikin multiple cascade path
@@ -48,6 +54,22 @@ namespace ESSApi.Data
                 e.HasMany(u => u.RefreshTokens)
                  .WithOne(t => t.User)
                  .HasForeignKey(t => t.UserId)
+                 .OnDelete(DeleteBehavior.Cascade);
+            });
+
+            // ===== Notification =====
+            modelBuilder.Entity<Notification>(e =>
+            {
+                e.HasKey(n => n.Id);
+                e.Property(n => n.Type).HasMaxLength(40).IsRequired();
+                e.Property(n => n.Title).HasMaxLength(160).IsRequired();
+                e.Property(n => n.Message).HasMaxLength(1000).IsRequired();
+                e.Property(n => n.ReferenceType).HasMaxLength(60);
+                e.HasIndex(n => new { n.UserId, n.IsArchived, n.CreatedAt });
+
+                e.HasOne(n => n.User)
+                 .WithMany()
+                 .HasForeignKey(n => n.UserId)
                  .OnDelete(DeleteBehavior.Cascade);
             });
 
